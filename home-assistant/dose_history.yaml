@@ -1,0 +1,39 @@
+blueprint:
+  name: Child Dosimeter history for Tessera
+  description: Exposes the selected medication sensor with its 48-hour log in a flat list.
+  domain: template
+  input:
+    source:
+      name: Child Medication Dosage sensor
+      selector:
+        entity:
+          domain: sensor
+variables:
+  source: !input source
+sensor:
+  availability: "{{ has_value(source) and state_attr(source, 'medicine') is not none }}"
+  state: "{{ states(source) }}"
+  unit_of_measurement: mg
+  attributes:
+    child_id: "{{ state_attr(source, 'child_id') }}"
+    child_name: "{{ state_attr(source, 'child_name') }}"
+    date_of_birth: "{{ state_attr(source, 'date_of_birth') }}"
+    weight_kg: "{{ state_attr(source, 'weight_kg') }}"
+    weight_updated_at: "{{ state_attr(source, 'weight_updated_at') }}"
+    # Keep this sensor out of the Lovelace card's automatic medicine search.
+    drug: "{{ state_attr(source, 'medicine') }}"
+    total_24h_mg: "{{ state_attr(source, 'total_24h_mg') }}"
+    max_24h_mg: "{{ state_attr(source, 'max_24h_mg') }}"
+    doses_24h: "{{ state_attr(source, 'doses_24h') }}"
+    max_doses_24h: "{{ state_attr(source, 'max_doses_24h') }}"
+    recommended_dose_mg: "{{ state_attr(source, 'recommended_dose_mg') }}"
+    last_dose_at: "{{ state_attr(source, 'last_dose_at') }}"
+    consult_warning: "{{ state_attr(source, 'consult_warning') }}"
+    rule_note: "{{ state_attr(source, 'rule_note') }}"
+    dose_events: >-
+      {% set events = state_attr(source, 'dose_log_48h') or [] %}
+      {% set ns = namespace(values=[events | count]) %}
+      {% for item in events %}
+        {% set ns.values = ns.values + [item.given_at, item.dose_mg] %}
+      {% endfor %}
+      {{ ns.values }}

@@ -1,0 +1,4 @@
+.check/
+build/
+__pycache__/
+*.pyc

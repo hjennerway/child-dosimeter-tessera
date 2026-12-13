@@ -1,0 +1,112 @@
+id: child_dosimeter
+version: 0.1.0
+api: "0.31"
+icon: medication
+maintainer: hjennerway
+license: GPL-3.0-only
+stage: beta
+topics: [home]
+boards: any
+attributes: [ai-developed]
+permissions:
+  read_entities: [sensor]
+  home_assistant_actions:
+    - child_medication_dosage.give_dose
+    - child_medication_dosage.clear_history
+    - child_medication_dosage.remove_dose
+
+cards:
+  - { id: details, name: details }
+
+tiles:
+  - id: doses
+    name: tile_name
+    sizes: { min: 1x1, max: 4x4, full: true }
+    memory: 6500
+    domains: [sensor]
+    has_attributes: [child_id, recommended_dose_mg, max_24h_mg, doses_24h]
+    attributes: &medicine
+      - child_id
+      - child_name
+      - date_of_birth
+      - weight_kg
+      - weight_updated_at
+      - medicine
+      - drug
+      - total_24h_mg
+      - max_24h_mg
+      - doses_24h
+      - max_doses_24h
+      - recommended_dose_mg
+      - last_dose_at
+      - consult_warning
+      - rule_note
+      - dose_events
+    # Tessera takes numeric arrays but drops arrays of objects. Keep the exact
+    # timestamp strings including microseconds for remove_dose.
+    fields:
+      amounts: { path: "dose_log_48h[*].dose_mg", as: numbers }
+      t0: "dose_log_48h[0].given_at"
+      t1: "dose_log_48h[1].given_at"
+      t2: "dose_log_48h[2].given_at"
+      t3: "dose_log_48h[3].given_at"
+      t4: "dose_log_48h[4].given_at"
+      t5: "dose_log_48h[5].given_at"
+      t6: "dose_log_48h[6].given_at"
+      t7: "dose_log_48h[7].given_at"
+      t8: "dose_log_48h[8].given_at"
+      t9: "dose_log_48h[9].given_at"
+      t10: "dose_log_48h[10].given_at"
+    preview: { title: "{name}", value: "{state} mg" }
+    options:
+      - id: second_sensor
+        kind: entity
+        label: second_sensor
+        hint: second_hint
+        domains: [sensor]
+        attributes: *medicine
+      - { id: title, kind: text, label: title, default: "Medication dosage", group: header }
+      - { id: show_child_name, kind: toggle, label: child_name, default: true, group: header }
+      - { id: show_age, kind: toggle, label: age, default: true, group: header }
+      - { id: show_weight, kind: toggle, label: weight, default: true, group: header }
+      - { id: show_birth, kind: toggle, label: birth, default: false, group: header }
+      - { id: show_weight_date, kind: toggle, label: weight_date, default: false, group: header }
+      - { id: show_paracetamol, kind: toggle, label: paracetamol, default: true, group: medicines }
+      - id: paracetamol_dose_size
+        kind: choice
+        label: paracetamol_size
+        group: medicines
+        default: auto
+        choices:
+          - { value: auto, label: auto_size }
+          - { value: "120mg/5ml liquid", label: p120 }
+          - { value: "250mg/5ml liquid", label: p250 }
+          - { value: "250mg tablet", label: tablet }
+          - { value: sensor, label: sensor_size }
+      - { id: show_ibuprofen, kind: toggle, label: ibuprofen, default: true, group: medicines }
+      - id: ibuprofen_dose_size
+        kind: choice
+        label: ibuprofen_size
+        group: medicines
+        default: auto
+        choices:
+          - { value: auto, label: auto_size }
+          - { value: "2.5ml/50mg", label: i50 }
+          - { value: "5ml/100mg", label: i100 }
+          - { value: "7.5ml/150mg", label: i150 }
+          - { value: "10ml/200mg", label: i200 }
+          - { value: "15ml/300mg", label: i300 }
+          - { value: sensor, label: sensor_size }
+      - { id: show_medicine, kind: toggle, label: medicine, default: true, group: information }
+      - { id: show_dose_size, kind: toggle, label: size, default: true, group: information }
+      - { id: show_dose_count, kind: toggle, label: count, default: true, group: information }
+      - { id: show_amount_in_last24h, kind: toggle, label: amount, default: true, group: information }
+      - { id: show_bar, kind: toggle, label: bar, default: true, group: information }
+      - { id: show_percent, kind: toggle, label: percent, default: false, group: information }
+      - { id: show_last_dose_time, kind: toggle, label: last, default: true, group: information }
+      - { id: show_time_since_last_dose, kind: toggle, label: since, default: true, group: information }
+      - { id: show_rule, kind: toggle, label: rule, default: false, group: information }
+      - { id: show_dose_button, kind: toggle, label: record, default: true, group: controls }
+      - { id: show_reset_button, kind: toggle, label: reset, default: true, group: controls }
+      - { id: show_history, kind: toggle, label: history, default: true, group: controls }
+      - { id: show_remove_button, kind: toggle, label: remove, default: true, group: controls }
