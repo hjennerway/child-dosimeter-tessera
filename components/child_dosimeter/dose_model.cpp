@@ -74,7 +74,9 @@ uint32_t epoch_of(const std::string &s) {
 
 std::string number(double value) {
   char buf[32];
-  std::snprintf(buf, sizeof(buf), "%.10g", value);
+  // ArduinoJson can store fractional sensor values as single precision.
+  // Keep presentation rounding separate from the original service payload.
+  std::snprintf(buf, sizeof(buf), "%.7g", value);
   return buf;
 }
 

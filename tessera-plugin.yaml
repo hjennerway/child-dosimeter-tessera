@@ -1,5 +1,5 @@
 id: child_dosimeter
-version: 0.1.0
+version: 0.1.1
 api: "0.31"
 icon: medication
 maintainer: hjennerway
@@ -21,7 +21,7 @@ cards:
 tiles:
   - id: doses
     name: tile_name
-    sizes: { min: 1x1, max: 4x4, full: true }
+    sizes: { min: 1x1, max: 4x5, full: true }
     memory: 6500
     domains: [sensor]
     has_attributes: [child_id, recommended_dose_mg, max_24h_mg, doses_24h]

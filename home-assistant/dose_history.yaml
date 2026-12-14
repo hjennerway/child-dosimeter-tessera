@@ -2,12 +2,14 @@ blueprint:
   name: Child Dosimeter history for Tessera
   description: Exposes the selected medication sensor with its 48-hour log in a flat list.
   domain: template
+  source_url: https://github.com/hjennerway/child-dosimeter-tessera/blob/main/home-assistant/dose_history.yaml
   input:
     source:
       name: Child Medication Dosage sensor
       selector:
         entity:
           domain: sensor
+          integration: child_medication_dosage
 variables:
   source: !input source
 sensor:

@@ -2,7 +2,7 @@
 #include "view.h"
 
 #include <algorithm>
-#include <cstring>
+#include <cmath>
 
 namespace esphome::child_dosimeter {
 namespace {

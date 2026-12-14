@@ -1,6 +1,7 @@
 #include "view.h"
 
 #include <algorithm>
+#include <cstdio>
 
 namespace esphome::child_dosimeter {
 namespace {
