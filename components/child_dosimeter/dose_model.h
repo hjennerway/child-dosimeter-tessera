@@ -17,14 +17,15 @@ std::string number(double value);
 std::string mg(double value);
 
 struct Settings {
-  std::string title, paracetamol, ibuprofen;
-  bool paired, show_paracetamol, show_ibuprofen;
+  std::string title, paracetamol, ibuprofen, second;
+  bool show_paracetamol, show_ibuprofen;
   bool name, age, weight, birth, weighed;
   bool medicine, size, count, amount, bar, percent, last, since, rule;
   bool record, reset, history, remove;
 
   void read(JsonObjectConst options);
   bool visible(const std::string &drug) const;
+  const char *partner(const std::string &drug) const;
 };
 
 struct Size {

@@ -3,8 +3,67 @@
 
 #include <algorithm>
 #include <cmath>
+#include <utility>
 
 namespace esphome::child_dosimeter {
+
+// Tessera delivers replies to the plugin, potentially after the tile or card
+// has gone away. Match by request number and consume inside the next UI tick.
+class Lookup {
+ public:
+  explicit Lookup(ChildDosimeter &owner) : owner_(owner) { owner_.lookups.push_back(this); }
+  ~Lookup() {
+    auto &list = owner_.lookups;
+    list.erase(std::find(list.begin(), list.end(), this));
+  }
+  Lookup(const Lookup &) = delete;
+  bool in_flight() const { return request || ready_; }
+
+  void cancel() {
+    request = 0;
+    ready_ = false;
+    answer_.clear();
+  }
+
+  void start(const std::string &entity, uint32_t now, const std::string &other = {}) {
+    cancel();
+    started = now;
+    JsonDocument body;
+    body["ask"] = "call_service:script.child_dosimeter_lookup";
+    body["data"]["source"] = entity;
+    if (!other.empty()) body["data"]["other"] = other;
+    if (!body.overflowed()) request = tessera::send(&owner_, body.as<JsonObjectConst>());
+    if (!request) ready_ = true;
+  }
+
+  void receive(JsonObjectConst msg) {
+    request = 0;
+    if ((msg["ok"] | false) && !answer_.set(msg["result"])) answer_.clear();
+    ready_ = true;
+  }
+
+  bool poll(uint32_t now, JsonDocument &result) {
+    if (!ready_ && !(request && now - started >= 12)) return false;
+    result = std::move(answer_);
+    cancel();
+    return true;
+  }
+
+  uint32_t request = 0, started = 0;
+
+ private:
+  ChildDosimeter &owner_;
+  JsonDocument answer_;
+  bool ready_ = false;
+};
+
+void ChildDosimeter::on_message(JsonObjectConst msg) {
+  const uint32_t id = msg["re"] | 0U;
+  if (!id) return;
+  for (auto *lookup : lookups)
+    if (lookup->request == id) return lookup->receive(msg);
+}
+
 namespace {
 using Buttons = tessera::List<Button>;
 
@@ -22,6 +81,16 @@ Medicine read_row(JsonObjectConst data, int row) {
   return m;
 }
 
+Medicine matching(JsonObjectConst reply, const std::string &child, const std::string &drug) {
+  auto med = Medicine::read(reply);
+  if (med.error || med.id != child || med.drug != drug) {
+    med = {};
+    med.drug = drug;
+    med.error = "pair_help";
+  }
+  return med;
+}
+
 void add_dates(Lines &rows, const Medicine &m, const Settings &s, const ChildDosimeter &plugin) {
   if (s.birth && !m.birth.empty()) rows.push_back({string(plugin.text("born")) + "  " + m.birth});
   if (s.weighed && m.weighed) rows.push_back({string(plugin.text("weighed")) + "  " + tessera::date_text(m.weighed)});
@@ -29,7 +98,7 @@ void add_dates(Lines &rows, const Medicine &m, const Settings &s, const ChildDos
 
 class DosesTile : public tessera::Tile {
  public:
-  explicit DosesTile(ChildDosimeter &plugin) : plugin_(plugin) {}
+  explicit DosesTile(ChildDosimeter &plugin) : plugin_(plugin), lookup_(plugin) {}
 
   void create(const tessera::TileContext &ctx) override {
     view_.init(ctx.parent, ctx.width, ctx.height, false);
@@ -39,12 +108,33 @@ class DosesTile : public tessera::Tile {
   }
 
   void on_state(JsonObjectConst data) override {
+    lookup_.cancel();
     meds_[0] = read_row(data, 0);
-    if (settings_.paired) meds_[1] = read_row(data, 1);
-    draw(tessera::epoch());
+    meds_[1] = {};
+    const uint32_t now = tessera::epoch();
+    partner_ = meds_[0].error ? nullptr : settings_.partner(meds_[0].drug);
+    if (!settings_.second.empty()) meds_[1] = read_row(data, 1);
+    else if (partner_) {
+      meds_[1].drug = partner_;
+      meds_[1].error = "loading";
+      lookup_.start(entity_, now);
+    }
+    revision_ = plugin_.revision;
+    draw(now);
   }
 
   void on_tick(uint32_t now) override {
+    if (partner_) {
+      JsonDocument result;
+      if (lookup_.poll(now, result)) {
+        meds_[1] = matching(result.as<JsonObjectConst>(), meds_[0].id, partner_);
+        draw(now);
+      }
+      if (!lookup_.request && (now - lookup_.started >= 60 || revision_ != plugin_.revision)) {
+        revision_ = plugin_.revision;
+        lookup_.start(entity_, now);
+      }
+    }
     if (now / 60 != drawn_ / 60 || meds_[0].recent(now) != meds_[0].recent(drawn_) ||
         meds_[1].recent(now) != meds_[1].recent(drawn_)) draw(now);
   }
@@ -74,8 +164,11 @@ class DosesTile : public tessera::Tile {
     locations_[0] = locations_[1] = {};
     const auto &s = settings_;
     int visible[2], n = 0;
-    for (int i = 0; i < (s.paired ? 2 : 1); ++i)
+    for (int i = 0; i < (partner_ || !s.second.empty() ? 2 : 1); ++i)
       if (s.visible(meds_[i].drug)) visible[n++] = i;
+    // Keep the same order and tap destinations whichever sensor was selected.
+    if (n == 2 && meds_[0].drug == "ibuprofen" && meds_[1].drug == "paracetamol")
+      std::swap(visible[0], visible[1]);
 
     const int height = view_.height, body = view_.body;
     if (!n || entity_.empty() || height < n * body) {
@@ -87,7 +180,7 @@ class DosesTile : public tessera::Tile {
       return view_.finish();
     }
     Lines header;
-    const auto &first = meds_[visible[0]];
+    const auto &first = meds_[0].error ? meds_[visible[0]] : meds_[0];
     if (!first.error) {
       const string who = profile(first, s, now);
       if (!who.empty()) header.push_back({who, Tone::ACCENT, true});
@@ -96,8 +189,10 @@ class DosesTile : public tessera::Tile {
       add_dates(header, first, s, plugin_);
     }
     int max_header = std::max(0, height / body - n * 2);
+    if (!max_header && n == 2 && s.name && height >= (n + 1) * body) max_header = 1;
     if (int(header.size()) > max_header) header.resize(max_header);
-    const int top = header.size() * std::min(body + view_.gap, height / (n * 2 + int(header.size())));
+    const int reserved = height >= (n * 2 + int(header.size())) * body ? n * 2 : n;
+    const int top = header.size() * std::min(body + view_.gap, height / (reserved + int(header.size())));
     for (size_t i = 0; i < header.size(); ++i)
       view_.line(header[i], i * top / header.size(), top / header.size());
 
@@ -110,11 +205,15 @@ class DosesTile : public tessera::Tile {
       loc.bottom = end;
       const auto &m = meds_[i];
       Lines rows;
-      if (m.error) rows.push_back({plugin_.text(m.error), Tone::ALERT});
-      else rows = information(m, s, now, plugin_, view_.width);
+      if (m.error) {
+        string prefix = s.medicine && !m.drug.empty() ? m.label() + "  " : "";
+        rows.push_back({prefix + plugin_.text(m.error), Tone::ALERT});
+      } else rows = information(m, s, now, plugin_, view_.width);
       if (rows.empty()) rows.push_back({plugin_.text("view")});
       int shown = std::min(int(rows.size()), (end - start) / body);
-      if (shown == 1 && rows.size() > 1 && rows[1].tone == Tone::ALERT) rows[0] = rows[1];
+      if (shown == 1 && rows.size() > 1 && rows[1].tone == Tone::ALERT) {
+        rows[0] = {s.medicine ? m.label() + "  " + rows[1].text : rows[1].text, Tone::ALERT};
+      }
       loc.step = std::min(body + 2 * view_.gap, (end - start) / shown);
       int y = start + (end - start - loc.step * shown) / 2;
       for (int j = 0; j < shown; ++j, y += loc.step) {
@@ -127,6 +226,9 @@ class DosesTile : public tessera::Tile {
 
   struct Area { int top = 0, bottom = 0, bar = -1, step = 0; };
   ChildDosimeter &plugin_;
+  Lookup lookup_;
+  const char *partner_ = nullptr;
+  uint32_t revision_ = 0;
   View view_;
   Settings settings_{};
   Medicine meds_[2];
@@ -168,18 +270,39 @@ struct History {
 
 class DoseCard : public tessera::Card {
  public:
-  explicit DoseCard(ChildDosimeter &plugin) : plugin_(plugin), settings_(plugin.selected) {}
+  explicit DoseCard(ChildDosimeter &plugin) : plugin_(plugin), lookup_(plugin), settings_(plugin.selected) {}
   void open(const tessera::CardContext &ctx) override {
     view_.init(ctx.parent, ctx.width, ctx.height, true);
+    entity_ = ctx.entity;
+    automatic_ = plugin_.row && settings_.second.empty();
     log_ = plugin_.open_log;
   }
 
   void on_state(JsonObjectConst data) override {
+    lookup_.cancel();
+    if (automatic_) {
+      auto first = Medicine::read(data);
+      const char *partner = settings_.partner(first.drug);
+      med_ = {};
+      med_.error = "mismatch";
+      active_ = !first.error && first.id == plugin_.selected_id && partner && plugin_.selected_drug == partner;
+      if (active_) {
+        med_.error = "loading";
+        lookup_.start(entity_, tessera::epoch());
+      }
+      review_ = {};
+      return draw(tessera::epoch());
+    }
     med_ = read_row(data, plugin_.row);
     if (!med_.error && (med_.id != plugin_.selected_id || med_.drug != plugin_.selected_drug ||
                         !settings_.visible(med_.drug))) med_.error = "invalid";
     if (!med_.error && settings_.history)
       history_.read(source(data, plugin_.row)["attributes"].as<JsonObjectConst>(), med_);
+    if (log_) fetch_log();
+    updated();
+  }
+
+  void updated() {
     // A refresh can change which entry occupies a row or which amount is selected.
     if (review_.action != Action::NONE) {
       review_ = {};
@@ -190,12 +313,27 @@ class DoseCard : public tessera::Card {
         !history_.missing && !history_.partial &&
         std::none_of(history_.entries.begin(), history_.entries.end(),
                      [&](const Entry &e) { return e.timestamp == removing_; })) plugin_.sent = 0;
-    removing_.clear();
+    if (!plugin_.sent) removing_.clear();
     draw(tessera::epoch());
   }
 
   void on_theme() override { draw(tessera::epoch()); }
   void on_tick(uint32_t now) override {
+    if (active_ || (log_ && plugin_.row && history_.missing)) {
+      JsonDocument result;
+      if (lookup_.poll(now, result)) {
+        auto data = result.as<JsonObjectConst>();
+        auto other = matching(data, plugin_.selected_id, plugin_.selected_drug);
+        // For an explicit second sensor only borrow its log. Keep the
+        // subscribed totals and reject mismatches while an update is in flight.
+        if (automatic_) med_ = other;
+        if (!other.error && !med_.error && med_.same_record(other) && settings_.history)
+          history_.read(data["attributes"].as<JsonObjectConst>(), med_);
+        updated();
+      }
+      if (active_ && !lookup_.request && now - lookup_.started >= (plugin_.sent ? 3U : 60U))
+        lookup_.start(entity_, now);
+    }
     if (now / 60 != drawn_ / 60 || med_.recent(now) != med_.recent(drawn_) ||
         (plugin_.sent && now - plugin_.sent >= 15 && drawn_ - plugin_.sent < 15)) draw(now);
   }
@@ -222,7 +360,7 @@ class DoseCard : public tessera::Card {
       case Key::PREVIOUS: --page_; break;
       case Key::NEXT: ++page_; break;
       case Key::CANCEL: on_back(); return;
-      case Key::HISTORY: log_ = true; page_ = 0; break;
+      case Key::HISTORY: log_ = true; page_ = 0; fetch_log(); break;
       case Key::RECORD:
         review_ = {Action::RECORD, med_.size(settings_, today(now)).amount, ""};
         page_ = 0;
@@ -244,6 +382,11 @@ class DoseCard : public tessera::Card {
  private:
   const char *tr(const char *key) const { return plugin_.text(key); }
 
+  void fetch_log() {
+    if (!automatic_ && !med_.error && plugin_.row && settings_.history && history_.missing)
+      lookup_.start(entity_, tessera::epoch(), settings_.second);
+  }
+
   void submit(uint32_t now) {
     const auto size = med_.size(settings_, today(now));
     const bool allowed = (review_.action == Action::RECORD && settings_.record &&
@@ -252,13 +395,16 @@ class DoseCard : public tessera::Card {
                          (review_.action == Action::REMOVE && settings_.remove && log_);
     JsonDocument fields;
     const char *service = review_.build(fields, med_);
-    if (!allowed || !service || !now || plugin_.sent) {
+    if (!allowed || !service || !now || plugin_.sent ||
+        (automatic_ && (lookup_.in_flight() || now - lookup_.started >= 60))) {
       notice_ = "changed";
     } else if (!tessera::action(service, "", fields)) {
       notice_ = "failed";
     } else {
       plugin_.pending = med_;
       plugin_.sent = now;
+      ++plugin_.revision;
+      if (automatic_) lookup_.start(entity_, now);
       removing_ = review_.timestamp;
     }
     review_ = {};
@@ -360,7 +506,8 @@ class DoseCard : public tessera::Card {
       y += body + gap;
     }
     if (history_.missing || entries.empty()) {
-      view_.line({tr(history_.missing || history_.partial ? "no_log" : "empty")}, y, h - y);
+      view_.line({tr(history_.missing && lookup_.request ? "loading" :
+                     history_.missing || history_.partial ? "no_log" : "empty")}, y, h - y);
       return;
     }
     const int key = view_.key_height;
@@ -385,6 +532,9 @@ class DoseCard : public tessera::Card {
   }
 
   ChildDosimeter &plugin_;
+  Lookup lookup_;
+  string entity_;
+  bool automatic_ = false, active_ = false;
   const Settings settings_;
   Medicine med_;
   History history_;

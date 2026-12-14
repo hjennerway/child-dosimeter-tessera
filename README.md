@@ -7,9 +7,10 @@ Use a Tessera touchscreen to review and record doses in [Child Medication Dosage
 ## Install
 
 1. Configure the child in Home Assistant and check that the two 24-hour medication sensors are available.
-2. On the target screen in Tessera, open **Plugins → Add with a link**. Enter `https://github.com/hjennerway/child-dosimeter-tessera` and select **Release** or **Test a branch** with `main`. Review the permissions, add the plugin and install the queued build. Requires Tessera plugin API 0.31 or newer.
-3. Open the screen editor, add a **Child medication** tile from **Plugins** and select the child's paracetamol sensor. Repeat for ibuprofen. Two tiles give both medicines a log without any additional setup. Use additional tiles for other children or custom medicines.
-4. Save the layout. To record or correct entries, the screen's ESPHome device must be allowed to perform Home Assistant actions. For a shared screen, consider hiding the editing controls.
+2. For automatic pairing and the second medicine's history, create a script in Home Assistant under **Settings → Automations & scenes → Scripts**. In **Edit in YAML**, paste the [lookup script](home-assistant/child_dosimeter_lookup.yaml) and save it as **Child Dosimeter lookup**. Check that its entity ID is `script.child_dosimeter_lookup`. One script serves all children. It only reads medication sensors.
+3. On the target screen in Tessera, open **Plugins → Add with a link**. Enter `https://github.com/hjennerway/child-dosimeter-tessera` and select **Test a branch** with `main`. Review the permissions, add the plugin and install the queued build. Requires Tessera plugin API 0.31 or newer.
+4. Add **one Child medication tile per child** from **Plugins**. Set **Entity** to either of the child's 24-hour sensors. Leave **Second sensor override** empty and enable **Show paracetamol** and **Show ibuprofen** under **Medicines**. The touchscreen shows paracetamol first and ibuprofen second. The editor preview shows the child's name.
+5. Save the layout. To record or correct entries, the screen's ESPHome device must be allowed to perform Home Assistant actions. For a shared screen, consider hiding the editing controls.
 
 See the [Tessera installation guide](https://tessera-maxgramser.on-forge.com/docs/plugins#add-with-a-link) for the local folder option.
 
@@ -35,9 +36,17 @@ The screen uses the integration's rolling totals and warnings. A consultation wa
 
 **Auto (Lovelace card)** follows the card's age-based record presets. It can differ from **Home Assistant sensor amount**, which uses `recommended_dose_mg`. The manual choices match the card's liquid and tablet presets. For example, the card's 120 mg/5 ml option records 120 mg. It does not ask for a volume. A custom medicine uses its sensor amount. Display preferences never suppress consultation warnings or the identity and amount on a confirmation.
 
-## Optional combined tile
+## How the two rows stay in sync
 
-Select a **Second medicine** for the same child to show two rows on one tile. Both rows have totals and recording controls. Tessera maps nested log entries only for the primary sensor. For the second row's log, either give it a separate tile or select a flat history sensor made with the [included template blueprint](home-assistant/dose_history.yaml).
+The lookup script matches the other medicine by child ID and medicine within the Child Medication Dosage integration. Renamed sensors work. An unavailable, missing or ambiguous match leaves that row disabled. The screen checks the match again when opening its details. Automatic pairing refreshes the second row every minute while visible and after changes made on the screen.
+
+For live updates from both sensors, choose the other medicine's sensor under **Second sensor override**. This also works with custom medicines. Both rows then use Tessera's subscriptions and the lookup script is used only to load the second log. You can display both rows without installing the script by setting this override. If you only want one medicine, turn off the other switch.
+
+The primary sensor supplies up to 11 exact log timestamps. The script returns up to 24 for the other medicine, subject to Tessera's message size. Check Home Assistant for additional entries if the screen indicates a partial log.
+
+### Optional history template
+
+Tessera maps nested log entries only for the primary sensor. As an alternative to the script, set **Second sensor override** to a flat history sensor made with the [included template blueprint](home-assistant/dose_history.yaml).
 
 To use the blueprint, copy it to `config/blueprints/template/hjennerway/dose_history.yaml`. Follow Home Assistant's [template blueprint instructions](https://www.home-assistant.io/integrations/template/#using-blueprints) with your own source entity, name and unique ID.
 
@@ -51,7 +60,7 @@ template:
     unique_id: example_ibuprofen_history
 ```
 
-Choose the resulting history sensor in Tessera. It mirrors the source without creating a second medicine in the Lovelace card. The original sensor maps up to 11 exact timestamps per tile. The blueprint can carry longer histories, subject to Tessera's message size. Check Home Assistant for additional entries if the screen indicates a partial log.
+Choose the resulting history sensor in Tessera. It mirrors the source without creating a second medicine in the Lovelace card.
 
 ## Verification
 

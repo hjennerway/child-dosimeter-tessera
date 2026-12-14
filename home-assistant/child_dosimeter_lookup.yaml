@@ -1,0 +1,68 @@
+alias: Child Dosimeter lookup
+description: Read the other medicine for the same child on a Tessera tile.
+mode: parallel
+max: 8
+trace:
+  stored_traces: 0
+fields:
+  source:
+    name: Selected medicine
+    required: true
+    selector:
+      entity:
+        filter:
+          - integration: child_medication_dosage
+            domain: sensor
+  other:
+    name: Explicit second medicine
+    required: false
+    selector:
+      entity:
+        filter:
+          - integration: child_medication_dosage
+            domain: sensor
+sequence:
+  - variables:
+      result: >-
+        {% set available = integration_entities('child_medication_dosage') | select('match', '^sensor[.]') | list %}
+        {% set source_id = source | default('') %}
+        {% set selected = other | default('') %}
+        {% set ns = namespace(matches=[], reply={}) %}
+        {% if source_id in available and has_value(source_id) %}
+          {% set child = state_attr(source_id, 'child_id') %}
+          {% set first = state_attr(source_id, 'medicine') %}
+          {% set partner = {'paracetamol': 'ibuprofen', 'ibuprofen': 'paracetamol'}.get(first) %}
+          {% if child and first and (selected or partner) %}
+            {% for candidate in available if candidate != source_id and (not selected or candidate == selected) %}
+              {% if state_attr(candidate, 'child_id') == child %}
+                {% set drug = state_attr(candidate, 'medicine') %}
+                {% if drug and drug != first and (selected or drug == partner) %}
+                  {% set ns.matches = ns.matches + [candidate] %}
+                {% endif %}
+              {% endif %}
+            {% endfor %}
+          {% endif %}
+          {% if ns.matches | count == 1 and has_value(ns.matches[0]) %}
+            {% set item = ns.matches[0] %}
+            {% set a = states[item].attributes %}
+            {% set log = a.get('dose_log_48h') %}
+            {% set events = namespace(values=[log | count] if log is not none else none) %}
+            {% if log is not none %}
+              {% for dose in log[:24] %}
+                {% set events.values = events.values + [dose.given_at, dose.dose_mg] %}
+              {% endfor %}
+            {% endif %}
+            {% set ns.reply = dict(state=states(item), attributes=dict(
+                child_id=child, child_name=a.get('child_name'), medicine=a.get('medicine'),
+                date_of_birth=a.get('date_of_birth'), weight_kg=a.get('weight_kg'),
+                weight_updated_at=as_timestamp(a.get('weight_updated_at'), 0) | int,
+                total_24h_mg=a.get('total_24h_mg'), max_24h_mg=a.get('max_24h_mg'),
+                doses_24h=a.get('doses_24h'), max_doses_24h=a.get('max_doses_24h'),
+                recommended_dose_mg=a.get('recommended_dose_mg'), last_dose_at=a.get('last_dose_at'),
+                consult_warning=a.get('consult_warning'), rule_note=a.get('rule_note'),
+                dose_events=events.values)) %}
+          {% endif %}
+        {% endif %}
+        {{ ns.reply }}
+  - stop: Return the matching medicine, or an empty result if it is unavailable or ambiguous.
+    response_variable: result

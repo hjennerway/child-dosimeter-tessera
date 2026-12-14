@@ -1,5 +1,5 @@
 id: child_dosimeter
-version: 0.1.1
+version: 0.2.0
 api: "0.31"
 icon: medication
 maintainer: hjennerway
@@ -10,6 +10,7 @@ boards: any
 attributes: [ai-developed]
 permissions:
   read_entities: [sensor]
+  ha_commands: [call_service:script.child_dosimeter_lookup]
   home_assistant_actions:
     - child_medication_dosage.give_dose
     - child_medication_dosage.clear_history
@@ -22,7 +23,7 @@ tiles:
   - id: doses
     name: tile_name
     sizes: { min: 1x1, max: 4x5, full: true }
-    memory: 6500
+    memory: 7200
     domains: [sensor]
     has_attributes: [child_id, recommended_dose_mg, max_24h_mg, doses_24h]
     attributes: &medicine
@@ -57,13 +58,14 @@ tiles:
       t8: "dose_log_48h[8].given_at"
       t9: "dose_log_48h[9].given_at"
       t10: "dose_log_48h[10].given_at"
-    preview: { title: "{name}", value: "{state} mg" }
+    preview: { title: "{child_name}", value: "Medication" }
     options:
       - id: second_sensor
         kind: entity
         label: second_sensor
         hint: second_hint
         domains: [sensor]
+        matches: [paracetamol_24h, ibuprofen_24h]
         attributes: *medicine
       - { id: title, kind: text, label: title, default: "Medication dosage", group: header }
       - { id: show_child_name, kind: toggle, label: child_name, default: true, group: header }

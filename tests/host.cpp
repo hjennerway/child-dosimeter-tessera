@@ -1,5 +1,8 @@
 // Desktop exercise of the plugin against Tessera's plugin_api.h and LVGL.
 // Only the display host and service transport are simulated.
+#ifdef NDEBUG
+#undef NDEBUG
+#endif
 #include "child_dosimeter.h"
 #include <cassert>
 #include <cstring>
@@ -16,6 +19,8 @@ using namespace tessera;
 uint32_t now = epoch_of("2026-12-13T12:00:00Z");
 Point finger;
 JsonDocument payload, words, sent;
+JsonDocument query;
+uint32_t queries = 0;
 string service;
 int calls = 0;
 bool accept = true;
@@ -44,6 +49,24 @@ lv_obj_t *find_label(lv_obj_t *obj, const string &str) {
 }
 
 bool has(const string &s) { return find_label(area, s) != nullptr; }
+bool starts_with_label(lv_obj_t *obj, const string &prefix) {
+  if (lv_obj_has_flag(obj, LV_OBJ_FLAG_HIDDEN)) return false;
+  if (lv_obj_check_type(obj, &lv_label_class) && string(lv_label_get_text(obj)).find(prefix) == 0) return true;
+  for (uint32_t i=0; i<lv_obj_get_child_count(obj); ++i)
+    if (starts_with_label(lv_obj_get_child(obj,i),prefix)) return true;
+  return false;
+}
+bool shows(const string &drug) { return starts_with_label(area, drug); }
+
+void reply(ChildDosimeter &plugin, JsonObjectConst data, uint32_t id=0) {
+  JsonDocument answer;
+  answer["re"] = id ? id : queries;
+  answer["ok"] = !data.isNull();
+  answer["result"] = data;
+  plugin.on_message(answer.as<JsonObjectConst>());
+  if (card) card->on_tick(now);
+  else tile->on_tick(now);
+}
 void tap(const string &s) {
   lv_obj_update_layout(area);
   auto *label = find_label(area, s);
@@ -95,6 +118,12 @@ bool action(const char *name, const string &entity, JsonVariantConst data) {
   service = name;
   sent.set(data);
   return accept;
+}
+uint32_t send(const Plugin *, JsonObjectConst request) {
+  assert(request["ask"]=="call_service:script.child_dosimeter_lookup");
+  assert(request["data"]["source"]=="sensor.primary");
+  query.set(request);
+  return ++queries;
 }
 uint32_t epoch() { return now; }
 Point tap_point() { return finger; }
@@ -279,8 +308,95 @@ int main() {
   snapshot("compact-log");
   assert(card->on_back());
   assert(!card->on_back());
+  // A normal second entity has no mapped timestamp fields. Load its own
+  // history on demand, retaining the sensor-driven summary.
+  w=440; h=380;
+  JsonDocument second;
+  second.set(payload["x"]["entities"]["second_sensor"]);
+  b.remove("dose_events");
+  open_row(true);
+  assert(!queries);
+  tap("48h log");
+  assert(queries==1 && query["data"]["other"]=="sensor.secondary");
+  reply(p,second.as<JsonObjectConst>());
+  assert(has("Remove"));
+  // Both switches on with only ibuprofen selected, exactly as in the editor.
+  payload["x"].remove("entities");
+  options.remove("second_sensor");
+  options["paracetamol_dose_size"]="auto";
+  payload["x"]["attributes"].set(second["attributes"]);
+  a = payload["x"]["attributes"].as<JsonObject>();
+  a["medicine"]="ibuprofen";
+  a.remove("drug");
+  auto other=second["attributes"].as<JsonObject>();
+  other["drug"]="paracetamol";
+  load_tile();
+  assert(queries==2 && query["data"]["other"].isNull());
+  reply(p,second.as<JsonObjectConst>());
+  assert(shows("Paracetamol") && shows("Ibuprofen"));
+  snapshot("both");
+  finger={5,1};
+  tile->on_tap();
+  assert(card && !has("Record") && queries==3);
+  reply(p,second.as<JsonObjectConst>());
+  assert(shows("Paracetamol") && has("Record"));
+  tap("48h log");
+  assert(has("Remove"));
+  card->on_back();
+  tap("Record");
+  assert(has("Paracetamol") && has("120 mg"));
+  tap("Confirm");
+  assert(calls==5 && sent["medicine"]=="paracetamol" && sent["child_id"]=="sample_42");
+  now+=3;
+  other["total_24h_mg"]=520;
+  reply(p,second.as<JsonObjectConst>());
+  assert(!p.sent);
+  options["show_paracetamol"]=false;
+  uint32_t old=queries;
+  open_row();
+  assert(queries==old && shows("Ibuprofen") && !shows("Paracetamol"));
+  options["show_ibuprofen"]=false;
+  load_tile();
+  assert(has("Medicines hidden") && queries==old);
+  options["show_paracetamol"]=true;
+  load_tile();
+  reply(p,second.as<JsonObjectConst>());
+  assert(shows("Paracetamol") && !shows("Ibuprofen"));
+  options["show_ibuprofen"]=true;
+  load_tile();
+  old=queries;
+  load_tile();
+  reply(p,second.as<JsonObjectConst>(),old);
+  finger={5,1}; tile->on_tap();
+  assert(!card);
+  other["child_id"]="someone_else";
+  reply(p,second.as<JsonObjectConst>());
+  finger={5,1}; tile->on_tap();
+  assert(!card && calls==5);
+  other["child_id"]="sample_42";
+  other["drug"]="ibuprofen";
+  load_tile();
+  reply(p,second.as<JsonObjectConst>());
+  finger={5,1}; tile->on_tap();
+  assert(!card);
+  a["medicine"]="paracetamol";
+  w=440; h=140;
+  load_tile();
+  reply(p,second.as<JsonObjectConst>());
+  assert(shows("Paracetamol") && shows("Ibuprofen"));
+  snapshot("both-short");
+  finger={5,h-1}; tile->on_tap();
+  assert(card);
+  reply(p,second.as<JsonObjectConst>());
+  assert(shows("Ibuprofen"));
+  load_tile();
+  now+=13;
+  tile->on_tick(now);
+  finger={5,h-1}; tile->on_tap();
+  assert(!card && calls==5);
   card.reset();
   tile.reset();
+  assert(p.lookups.empty());
   lv_deinit();
   cout<<"All interaction and model checks passed."<<endl;
 }

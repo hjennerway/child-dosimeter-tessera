@@ -84,7 +84,7 @@ std::string mg(double value) { return number(value) + " mg"; }
 
 void Settings::read(JsonObjectConst o) {
   title = o["title"] | "Medication dosage";
-  paired = *(o["second_sensor"] | "") != '\0';
+  second = o["second_sensor"] | "";
   paracetamol = o["paracetamol_dose_size"] | "auto";
   ibuprofen = o["ibuprofen_dose_size"] | "auto";
   show_paracetamol = o["show_paracetamol"] | true;
@@ -113,6 +113,13 @@ bool Settings::visible(const std::string &drug) const {
   if (drug == "paracetamol") return show_paracetamol;
   if (drug == "ibuprofen") return show_ibuprofen;
   return true;
+}
+
+const char *Settings::partner(const std::string &drug) const {
+  if (!second.empty()) return nullptr;
+  if (drug == "ibuprofen" && show_paracetamol) return "paracetamol";
+  if (drug == "paracetamol" && show_ibuprofen) return "ibuprofen";
+  return nullptr;
 }
 
 Medicine Medicine::read(JsonObjectConst data) {
